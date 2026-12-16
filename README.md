@@ -45,14 +45,6 @@ Set up your SSH destinations and allowed terminal apps once in Paste2Term. The W
 
    An `OK` message confirms that the client reserved a remote file, uploaded a generated 4×4 image, and deleted it. This check leaves the desktop clipboard untouched. It also triggers normal cache cleanup.
 
-## Upgrading from term-paste
-
-1. If **Start at sign-in** is enabled in the old app, turn it off and save. Exit the old tray so it releases the hotkey.
-2. Extract the new archive alongside your existing configuration. Launch `paste2term.exe` and enable **Start at sign-in** again if desired. Paste2Term manages its own Windows startup entry.
-3. Update any terminal bindings or scripts that call `term-paste.exe` to use `paste2term.exe`. The tray shortcut needs no terminal binding.
-
-Existing hosts, shortcuts, and cache paths continue to work. New configurations use `.cache/paste2term`. Paste2Term leaves existing cache directories in place and cleans only the directory selected in Settings.
-
 ## Using the tray
 
 Take a screenshot with **Win+Shift+S** or select one file in File Explorer and press **Ctrl+C**. Focus your remote terminal, press and release **Ctrl+Shift+I**, and wait for the path. Add the terminal's executable name to **Allowed terminal executables** if needed. The terminal must accept **Ctrl+Shift+V** for pasting.
@@ -63,8 +55,6 @@ Take a screenshot with **Win+Shift+S** or select one file in File Explorer and p
 - Type a combination such as `Ctrl+Alt+P`. Use Ctrl or Alt, optionally Shift, and one letter or digit. The client reserves Ctrl+V and Ctrl+Shift+V for ordinary pasting. If registration fails, choose another shortcut or free the combination and select **Reload settings**.
 - Saving settings updates the running tray. After manually editing the shortcut in TOML, use **Reload settings**. If you launched only the editor with `config`, start the tray separately.
 - **Start at sign-in** is off by default. The switch manages a Windows startup entry for the current user, separate from the configuration file. Turn it off and save before moving or deleting the executable. If you use `PASTE2TERM_CONFIG`, make sure it is available at sign-in.
-
-**Upgrading from a terminal key binding?** Remove the old binding that launches the executable without arguments. That now starts the tray. To keep a terminal-specific shortcut instead, exit the tray and bind the explicit `paste` command.
 
 ## How the shortcut chooses a host
 
@@ -84,7 +74,7 @@ Use **↑** and **↓** to select a host, **Enter** to confirm, or **Esc** to ca
 
 The editor creates `paste2term.toml` next to the executable by default. To use a different file, set `PASTE2TERM_CONFIG`. You can also copy [paste2term.example.toml](paste2term.example.toml) and edit it by hand. Configure ports and identity files in OpenSSH.
 
-For upgrades, the client checks `PASTE2TERM_CONFIG` first, then the legacy `TERM_PASTE_CONFIG`. With neither variable set, it prefers `paste2term.toml` and falls back to `term-paste.toml` next to the executable. The editor saves to the path shown at the bottom of Settings.
+The editor saves to the path shown at the bottom of Settings.
 
 ```toml
 hotkey = "Ctrl+Shift+I"
@@ -102,7 +92,7 @@ host = "prod"
 aliases = ["prod.example.org", "192.0.2.20"]
 ```
 
-Old single-host files with a top-level `host` still work. Omitting `hotkey` selects `Ctrl+Shift+I`. Remove the obsolete `receiver` setting if present. Saving in the editor rewrites the file using `[[hosts]]` and discards TOML comments and formatting. Cancel leaves the file untouched.
+The default `hotkey` is `Ctrl+Shift+I`. Saving in the editor rewrites the file using `[[hosts]]` and discards TOML comments and formatting. Cancel leaves the file untouched.
 
 Set `cache_dir` to a path under `.cache/` relative to the remote user's home directory. Each directory starting with `.cache` must be a real directory. The client rejects symbolic links. Remote paths may contain only ASCII letters, digits, periods, underscores, hyphens, and forward slashes.
 
