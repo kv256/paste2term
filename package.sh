@@ -31,7 +31,8 @@ with zipfile.ZipFile(sys.argv[1], "w", compression=zipfile.ZIP_DEFLATED) as z:
     z.write("target/x86_64-pc-windows-gnu/release/paste2term.exe", "paste2term.exe")
     z.write("paste2term.example.toml")
     z.write("README.md")
-    z.write("LICENSE-LUCIDE")
+    z.write("LICENSE")
+    z.write("assets/LICENSE-LUCIDE")
 PY
 sha256sum "$out" > "$out.sha256"
 echo "$out"

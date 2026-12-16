@@ -158,4 +158,8 @@ cargo build --locked --release --target x86_64-pc-windows-gnu
 
 Run `./package.sh` on x86-64 Linux with Python 3 and the cross-compilation tools. If you have no precompiled shaders, leave `GPUI_SHADERS_DIR` unset and set `GPUI_FXC_PATH` to the Windows SDK's x64 `fxc.exe`. The script uses Wine to compile the shaders. Set `WINE` to override the Wine executable. Use the SDK's matching `d3dcompiler_47.dll` alongside `fxc.exe` and select it with `WINEDLLOVERRIDES=d3dcompiler_47=n`.
 
-The script writes a Windows x86-64 ZIP archive and a SHA-256 checksum file to `dist/`. The archive contains the executable, example configuration, README, and the Lucide icon license.
+The script writes a Windows x86-64 ZIP archive and a SHA-256 checksum file to `dist/`. The archive contains the executable, example configuration, README, project license and Lucide icon notices.
+
+## License
+
+Paste2Term is available under the [MIT License](LICENSE). The Lucide icons used in the interface retain their [separate license notices](assets/LICENSE-LUCIDE).

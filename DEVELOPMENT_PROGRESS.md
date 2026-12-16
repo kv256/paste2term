@@ -67,6 +67,7 @@ Update the row, its evidence or next check, and the date above when work changes
 | --- | --- | --- | --- |
 | REL-001 | Apply the Paste2Term name and [logo](assets/README.md) | Verified | Checked the Linux settings window, CLI output, Windows icon loading under Wine and archive filenames. |
 | REL-002 | Build a Windows x64 ZIP and SHA-256 checksum | Verified | [package.sh](package.sh) produced the archive. Its contents, integrity and checksum were checked on Linux. |
+| REL-003 | Include the [MIT license](LICENSE) and [Lucide notices](assets/LICENSE-LUCIDE) in distributions | Verified | Checked the Cargo package file list and both license files in a local Windows ZIP built after the v0.1.0 release. |
 
 ### PORT — Desktop platform support
 
