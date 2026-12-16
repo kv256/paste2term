@@ -1,8 +1,28 @@
 # Paste2Term
 
-Take a screenshot or copy one file on Windows, focus your remote terminal, and press **Ctrl+Shift+I**. Paste2Term uploads the content to a configured Linux host and pastes the absolute path into the active terminal without pressing Enter.
+**Vibe coding over SSH? Show your AI coding agent what you see with one Windows shortcut.**
 
-Files keep their original bytes, including animations and embedded metadata. Clipboard bitmaps become PNG files. A regular shell receives the path as text. A CLI that supports that file type may treat the path as an attachment.
+You spot a layout bug in your browser. The screenshot is on your Windows clipboard, but your AI agent runs on a Linux host. The agent can't open a local path like `C:\Screenshots\bug.png`. To show it the bug, you have to stop, save the image, run `scp`, and copy the remote path into your prompt.
+
+With Paste2Term, **press Ctrl+Shift+I** in your terminal to upload the screenshot or file and paste its absolute Linux path into the prompt. You decide when to press Enter.
+
+## Try it in an AI coding session
+
+After [setup](#installation), open your AI coding agent on the remote host.
+
+1. Capture the bug with **Win+Shift+S**.
+2. In the agent's prompt, type `Fix the overlapping buttons shown in`, add a space, and press **Ctrl+Shift+I**. Choose the destination if prompted.
+3. Review the result and press **Enter** when you're ready.
+
+```text
+Fix the overlapping buttons shown in /home/user/.cache/paste2term/tp-1234AbCd5678EfGh.png
+```
+
+To share an error log, design mockup, or sample data file, copy it in File Explorer with **Ctrl+C** and use the same shortcut. The agent needs permission to read the remote path and support for that file type. A regular shell receives the path as text.
+
+## No terminal plugins or custom keybindings
+
+Set up your SSH destinations and allowed terminal apps once in Paste2Term. The Windows tray app registers the global shortcut and handles uploads over SSH and SFTP. If your terminal already pastes plain text with **Ctrl+Shift+V**, you can leave its settings untouched. It needs no built-in image paste or file transfer support.
 
 ## Requirements
 
@@ -106,7 +126,7 @@ For example, to upload a PDF from PowerShell and print its remote path, run
 
 ## Files and limits
 
-- Upload one regular file at a time, up to **32 MiB**. This includes documents, archives, source code, images, and empty files. Folders and multiple selections are unsupported. For the shortcut, copy the file itself in File Explorer. Copying a path as text does not trigger a file upload.
+- Upload one regular file at a time, up to **32 MiB**. Documents, archives, source code, images, and empty files are supported. Files keep their original bytes, including embedded metadata. Folders and multiple selections are unsupported. For the shortcut, copy the file itself in File Explorer. Copying a path as text does not trigger a file upload.
 - To preserve a photo's original bytes or all frames of an animation, copy the file. Copying an image from an application may put only a bitmap on the clipboard. The client encodes bitmaps as PNG and limits the result to 32 MiB.
 - The client checks PNG, JPEG, GIF, BMP, and WebP images before upload. These images and clipboard bitmaps must fit within 40 million pixels. Other file formats pass through without image validation.
 - The remote name is random. The client keeps the final extension if it contains 1 to 16 ASCII letters or digits. For example, `report.pdf` keeps `.pdf` and `data.tar.gz` keeps `.gz`. A missing or unsupported extension becomes `.bin`. For recognized images, the client corrects missing or mismatched extensions from the image content.
