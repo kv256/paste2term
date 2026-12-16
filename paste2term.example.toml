@@ -1,0 +1,22 @@
+# Windows tray shortcut. Use Ctrl or Alt, optional Shift and a letter or digit.
+hotkey = "Ctrl+Shift+I"
+# Copy one file (up to 32 MiB) to upload its original bytes, including metadata.
+# Clipboard bitmaps become PNG. Recognized images and bitmaps allow up to 40 million pixels.
+# Each reservation removes expired Paste2Term files older than seven days.
+# Shared settings. Use a path under .cache/ relative to the remote home.
+cache_dir = ".cache/paste2term"
+# List foreground processes that may receive Ctrl+Shift+V by executable name.
+terminals = ["rio.exe", "WindowsTerminal.exe", "wezterm-gui.exe", "alacritty.exe"]
+
+# Add a [[hosts]] section per destination, or run paste2term config.
+[[hosts]]
+name = "Development"
+# Use an SSH alias or user@host. Configure ports and identity files in OpenSSH.
+host = "user@example.org"
+# These alternative hostnames and IPs only match window titles.
+aliases = ["dev", "192.0.2.10"]
+
+# [[hosts]]
+# name = "Production"
+# host = "prod"
+# aliases = ["prod.example.org", "192.0.2.20"]
