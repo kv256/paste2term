@@ -104,11 +104,13 @@ fn create_window() -> Result<HWND> {
 }
 
 // Resource 1 is also the window icon loaded by GPUI.
+const APP_ICON_ID: usize = 1;
+
 fn icon() -> Result<HICON> {
     let handle = unsafe {
         LoadImageW(
             GetModuleHandleW(null()),
-            std::ptr::without_provenance(1),
+            std::ptr::without_provenance(APP_ICON_ID),
             IMAGE_ICON,
             GetSystemMetrics(SM_CXSMICON),
             GetSystemMetrics(SM_CYSMICON),
@@ -127,6 +129,7 @@ fn tray_icon_loads_from_executable() {
     let handle = icon().unwrap();
     assert_ne!(unsafe { DestroyIcon(handle) }, 0);
 }
+
 struct Tray {
     data: NOTIFYICONDATAW,
     active: Option<Shortcut>,

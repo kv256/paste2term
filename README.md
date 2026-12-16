@@ -31,7 +31,7 @@ Set up your SSH destinations and allowed terminal apps once in Paste2Term. The W
 
 ## Installation
 
-1. Extract the Windows archive to a permanent directory such as `C:\Tools\paste2term\`. Double-click **paste2term.exe**. Look for a teal clipboard with a terminal prompt and a white file in the Windows system tray, possibly under hidden icons. The first launch opens Settings if no configuration exists.
+1. Extract the Windows archive to a permanent directory such as `C:\Tools\paste2term\`. Double-click **paste2term.exe**. Look for a teal clipboard with a white `>` and green cursor in the Windows system tray, possibly under hidden icons. The first launch opens Settings if no configuration exists.
 
 2. Enter an **SSH destination** such as `user@example.org` or an OpenSSH alias. Set a display name and any alternative hostnames or IPs shown in your terminal title. Separate aliases with commas. Use **Add host** for additional destinations. The cache directory and allowed terminal executables apply to every host.
 

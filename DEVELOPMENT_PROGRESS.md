@@ -59,6 +59,7 @@ Update the row, its evidence or next check, and the date above when work changes
 | WIN-001 | Register a configurable global shortcut for allowed terminals | Implemented | [Shortcut parsing](src/shortcut.rs) passed unit tests. Check registration conflicts and foreground filtering on Windows. |
 | WIN-002 | Run one tray instance with pause, resume, reload and exit | Implemented | The [tray icon](src/tray.rs) loaded under Wine. Check the menu and second launch on the Windows desktop. |
 | WIN-003 | Opt into launch at sign-in independently of TOML | Implemented | [Registry tests](src/startup.rs) passed against a temporary key under Wine. Verify opt-in and opt-out across Windows sign-ins. |
+| WIN-004 | Share the [simplified clipboard icon](assets/paste2term.ico) across the executable, windows and tray | Implemented | Verified all 11 icon sizes in the packaged executable, the tray resource under Wine and the settings sidebar on Linux. Check native Windows taskbar scaling. |
 
 ### REL — Branding and packaging
 
