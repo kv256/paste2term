@@ -22,7 +22,7 @@ To share an error log, design mockup, or sample data file, copy it in File Explo
 
 ## No terminal plugins or custom keybindings
 
-Set up your SSH destinations and allowed terminal apps once in Paste2Term. The Windows tray app registers the global shortcut and handles uploads over SSH and SFTP. If your terminal already pastes plain text with **Ctrl+Shift+V**, you can leave its settings untouched. It needs no built-in image paste or file transfer support.
+Set up your SSH destinations and allowed terminal apps once in Paste2Term. The Windows tray app registers the shortcut while an allowed terminal is in the foreground and handles uploads over SSH and SFTP. If your terminal already pastes plain text with **Ctrl+Shift+V**, you can leave its settings untouched. It needs no built-in image paste or file transfer support.
 
 ## Requirements
 
@@ -35,7 +35,7 @@ Set up your SSH destinations and allowed terminal apps once in Paste2Term. The W
 
 2. Enter an **SSH destination** such as `user@example.org` or an OpenSSH alias. Set a display name and any alternative hostnames or IPs shown in your terminal title. Separate aliases with commas. Use **Add host** for additional destinations. The cache directory and allowed terminal executables apply to every host.
 
-3. Keep **Ctrl+Shift+I** or type another combination in **Global shortcut**. Turn on **Start at sign-in** if you want the tray to start when you sign in to Windows. Click **Save settings**. You can now use the shortcut without configuring key bindings in each terminal.
+3. Keep **Ctrl+Shift+I** or click the **Terminal shortcut** field and press a new combination, such as **Ctrl+Alt+Insert**. Turn on **Start at sign-in** if you want the tray to start when you sign in to Windows. Click **Save settings**. You can now use the shortcut without configuring key bindings in each terminal.
 
 4. To test the transfer, open PowerShell in the installation directory and run the following command. The pipeline makes output from the Windows GUI executable visible.
 
@@ -49,11 +49,13 @@ Set up your SSH destinations and allowed terminal apps once in Paste2Term. The W
 
 Take a screenshot with **Win+Shift+S** or select one file in File Explorer and press **Ctrl+C**. Focus your remote terminal, press and release **Ctrl+Shift+I**, and wait for the path. Add the terminal's executable name to **Allowed terminal executables** if needed. The terminal must accept **Ctrl+Shift+V** for pasting.
 
-- Click the tray icon to edit settings. Launching a second instance also opens Settings.
-- Right-click for **Pause shortcut**, **Resume shortcut**, **Reload settings**, or **Exit**. Pausing releases the shortcut. Exiting stops the tray for this session. A paste already in progress runs separately.
-- The shortcut is registered system-wide. Only a listed foreground terminal can trigger a paste. Other applications may lose their usual binding for the same combination. Pause the shortcut or change it in Settings if it conflicts.
-- Type a combination such as `Ctrl+Alt+P`. Use Ctrl or Alt, optionally Shift, and one letter or digit. The client reserves Ctrl+V and Ctrl+Shift+V for ordinary pasting. If registration fails, choose another shortcut or free the combination and select **Reload settings**.
-- Saving settings updates the running tray. After manually editing the shortcut in TOML, use **Reload settings**. If you launched only the editor with `config`, start the tray separately.
+- Click or double-click the tray icon to bring Settings to the foreground. Launching Paste2Term again also opens Settings. Windows keeps one tray and one Settings window per session. Reopening Settings restores the existing window and keeps unsaved edits. Close it before switching to a different configuration file.
+- Right-click for **Pause shortcut**, **Resume shortcut**, **Reload settings**, or **Exit**. Pausing releases the shortcut. **Exit** stops the tray and closes Settings, including when minimized. Save any changes before exiting. A paste already in progress continues separately.
+- Paste2Term registers the shortcut only while a visible, non-minimized window from **Allowed terminal executables** has focus. Switching to another app releases the shortcut so that app can use its own binding. The tray shows **Waiting for terminal** until you return to a listed terminal.
+- Recording starts as soon as the **Terminal shortcut** field gains focus by click or Tab. Press **Esc** or move focus away to keep the previous shortcut. Click **Use default** to restore **Ctrl+Shift+I**.
+- Combine Ctrl or Alt (or both) with an optional Shift and one letter, digit, function key (F1–F24), or named key. Supported names are `Insert`, `Delete`, `Home`, `End`, `PageUp`, `PageDown`, `Left`, `Right`, `Up`, `Down`, `Space`, `Enter`, `Backspace` and `Tab`.
+- Paste2Term reserves Ctrl+V and Ctrl+Shift+V for ordinary pasting. Windows or another program may already own a combination. If it never reaches the field, you can edit `hotkey` in TOML. If registration fails, the tray reports the conflict. Choose a different shortcut or free the combination and refocus the terminal to retry.
+- Saving settings updates the running tray. After manually editing `hotkey` or `terminals` in TOML, use **Reload settings**. If you launched only the editor with `config`, start the tray separately.
 - **Start at sign-in** is off by default. The switch manages a Windows startup entry for the current user, separate from the configuration file. Turn it off and save before moving or deleting the executable. If you use `PASTE2TERM_CONFIG`, make sure it is available at sign-in.
 
 ## How the shortcut chooses a host
@@ -100,7 +102,7 @@ Set `cache_dir` to a path under `.cache/` relative to the remote user's home dir
 
 | Command | Purpose |
 | --- | --- |
-| `paste2term` or `paste2term tray` | Run the Windows tray and register the global shortcut. |
+| `paste2term` or `paste2term tray` | Run the Windows tray and enable the shortcut in configured terminals. |
 | `paste2term paste` | Read the Windows clipboard, upload a screenshot or file, and paste its path. |
 | `paste2term config` | Open the GPUI editor to add, update, or remove hosts and change shared settings. |
 | `paste2term check [HOST]` | Test SSH and SFTP with a generated image, then delete the remote test file. |
@@ -135,7 +137,7 @@ New cache directories have mode `0700` and reserved files have mode `0600`. Each
 
 ## Development and testing
 
-The settings window and picker use [GPUI](https://gpui.rs/) through GPUI Kit. The tray, global shortcut, sign-in launch, automatic clipboard paste, and foreground title detection currently require Windows. Building the Linux client with a graphical desktop lets you run `config`, `check`, and `upload` locally. The remote SSH host needs no GUI.
+The settings window and picker use [GPUI](https://gpui.rs/) through GPUI Kit. The tray, terminal shortcut, sign-in launch, automatic clipboard paste, and foreground title detection currently require Windows. Building the Linux client with a graphical desktop lets you run `config`, `check`, and `upload` locally. The remote SSH host needs no GUI.
 
 Use rustup with the pinned toolchain in `rust-toolchain.toml`. For native Windows builds, install the Windows SDK with `fxc.exe` and run `cargo build --locked --release`. For Linux development, install the build tools and development libraries for XCB, XKB Common (including X11), Wayland, Fontconfig and FreeType. Run the following checks from the repository root.
 

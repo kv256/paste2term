@@ -1,6 +1,6 @@
 # Paste2Term development progress
 
-**Version** [0.1.0](Cargo.toml) · **Last updated** 2026-12-16
+**Version** [0.2.0](Cargo.toml) · **Last updated** 2026-12-16
 
 The Windows x64 package builds successfully. The main outstanding checks are a transfer from native Windows to a separate Linux host and a full paste through the Windows desktop shortcut.
 
@@ -16,7 +16,7 @@ Update the row, its evidence or next check, and the date above when work changes
 
 | ID | Feature | Status | Evidence or next check |
 | --- | --- | --- | --- |
-| CLI-001 | Show help and version information | Verified | The Linux binary reports `paste2term 0.1.0` and lists the commands in [main.rs](src/main.rs). |
+| CLI-001 | Show help and version information | Verified | The Linux binary and the packaged Windows binary under Wine reported `paste2term 0.2.0` and listed the commands in [main.rs](src/main.rs). |
 | CLI-002 | Test a destination with `check [HOST]` | Verified | Local OpenSSH SFTP tests confirmed that the generated image was uploaded and removed. |
 | CLI-003 | Upload a file and print its path with `upload FILE [HOST]` | Verified | Local SFTP tests compared the uploaded bytes with the source, including empty and 32 MiB files. |
 
@@ -26,7 +26,7 @@ Update the row, its evidence or next check, and the date above when work changes
 | --- | --- | --- | --- |
 | CFG-001 | Load new and legacy configuration paths | Verified | [Configuration tests](src/config.rs) cover adjacent files. Local transfer tests checked both environment variables and their precedence. |
 | CFG-002 | Validate hosts and protect concurrent settings edits | Verified | Tests reject duplicate hosts, invalid settings and overwrites after an external edit. |
-| CFG-003 | Edit hosts, aliases, terminals, cache path and shortcut in GPUI | Implemented | The [settings window](src/ui.rs) rendered on Linux. Exercise Save, Cancel and tray reload on Windows using the [example configuration](paste2term.example.toml). |
+| CFG-003 | Edit hosts, aliases, terminals, cache path and shortcut in GPUI | Implemented | Under Linux/Xvfb, mouse and keyboard focus started recording in [Settings](src/ui.rs). Verified Alt+F8, Ctrl+V rejection, Esc, focus loss, default reset and saving Ctrl+Alt+Insert. Check recording and tray reload on native Windows. |
 
 ### HOST — Destination selection
 
@@ -56,8 +56,8 @@ Update the row, its evidence or next check, and the date above when work changes
 
 | ID | Feature | Status | Evidence or next check |
 | --- | --- | --- | --- |
-| WIN-001 | Register a configurable global shortcut for allowed terminals | Implemented | [Shortcut parsing](src/shortcut.rs) passed unit tests. Check registration conflicts and foreground filtering on Windows. |
-| WIN-002 | Run one tray instance with pause, resume, reload and exit | Implemented | The [tray icon](src/tray.rs) loaded under Wine. Check the menu and second launch on the Windows desktop. |
+| WIN-001 | Register the shortcut only while an allowed terminal has focus | Implemented | Under Wine, test windows named after all four default executables triggered registration of Ctrl+Alt+Insert. A second process verified release for an unlisted window, minimization, pause and exit. Restore, resume, allowlist reload and recovery after a registration conflict passed. Check real terminal windows and paste on native Windows. |
+| WIN-002 | Run one tray, bring Settings to the foreground and close it on Exit | Implemented | Wine tests confirmed one tray, pause, resume and reload. With a Win32 stand-in delayed by 400 ms, single and double tray clicks each launched one editor and brought new, background and minimized windows to the foreground. Exit closed Settings while leaving the picker and unrelated same-titled windows alone. Check the real GPUI window on native Windows because Wine could not load its fonts. |
 | WIN-003 | Opt into launch at sign-in independently of TOML | Implemented | [Registry tests](src/startup.rs) passed against a temporary key under Wine. Verify opt-in and opt-out across Windows sign-ins. |
 | WIN-004 | Share the [simplified clipboard icon](assets/paste2term.ico) across the executable, windows and tray | Implemented | Verified all 11 icon sizes in the packaged executable, the tray resource under Wine and the settings sidebar on Linux. Check native Windows taskbar scaling. |
 
@@ -67,7 +67,7 @@ Update the row, its evidence or next check, and the date above when work changes
 | --- | --- | --- | --- |
 | REL-001 | Apply the Paste2Term name and [logo](assets/README.md) | Verified | Checked the Linux settings window, CLI output, Windows icon loading under Wine and archive filenames. |
 | REL-002 | Build a Windows x64 ZIP and SHA-256 checksum | Verified | [package.sh](package.sh) produced the archive. Its contents, integrity and checksum were checked on Linux. |
-| REL-003 | Include the [MIT license](LICENSE) and [Lucide notices](assets/LICENSE-LUCIDE) in distributions | Verified | Checked the Cargo package file list and both license files in a local Windows ZIP built after the v0.1.0 release. |
+| REL-003 | Include the [MIT license](LICENSE) and [Lucide notices](assets/LICENSE-LUCIDE) in distributions | Verified | Both license files in the v0.2.0 Windows ZIP matched the repository copies byte for byte. |
 
 ### PORT — Desktop platform support
 
@@ -81,5 +81,11 @@ Update the row, its evidence or next check, and the date above when work changes
 | Date | Version | Checks completed |
 | --- | --- | --- |
 | 2026-12-16 | 0.1.0 | Formatting and Clippy passed. All 13 Linux tests and all 13 Windows tests under Wine passed. The Windows GNU release build, archive checks and local SFTP comparisons passed. |
+| 2026-12-16 | 0.1.0 | After the instance and shortcut changes, 14 Linux tests and 15 Windows tests under Wine passed. Formatting, Linux and Windows GNU Clippy, Windows GNU checks and release build, preview ZIP contents and SHA-256 verification passed. |
+| 2026-12-16 | 0.1.0 | After adding focus-based recording and named keys, 15 Linux tests and 16 Windows tests under Wine passed. Formatting, Clippy on both targets, Windows GNU check and release build, virtual desktop recording and Wine hotkey registration checks passed. |
+| 2026-12-16 | 0.1.0 | After foreground-based registration, 16 Linux tests and 17 Windows tests under Wine passed. Formatting, Clippy on both targets, Windows GNU check and release build, Linux/Xvfb settings recording, Wine window switching, preview ZIP contents and SHA-256 verification passed. |
+| 2026-12-16 | 0.1.0 | After linking tray Exit to Settings closure, 16 Linux tests and 18 Windows tests under Wine passed. Formatting, Clippy on both targets, Windows GNU check and release build, Wine tray exit and foreground switching, preview ZIP contents and SHA-256 verification passed. |
+| 2026-12-16 | 0.1.0 | After fixing double-click activation, 16 Linux tests and 19 Windows tests under Wine passed. Formatting, Clippy on both targets, Windows GNU check and release build, Wine tray clicks with a test window, preview ZIP contents and SHA-256 verification passed. |
+| 2026-12-16 | 0.2.0 | Release checks passed for formatting, Clippy on both targets, 16 Linux tests, 19 Windows tests under Wine, Windows GNU check and release build. Verified the five ZIP entries, SHA-256 and packaged CLI version. Under Wine, test windows confirmed foreground registration, release, allowlist reload and recovery after a shortcut conflict. |
 
 See the [development guide](AGENTS.md#verification) for repeatable checks and the [README](README.md#development-and-testing) for platform requirements.

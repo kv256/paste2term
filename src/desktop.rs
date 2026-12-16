@@ -6,7 +6,10 @@ use crate::{
 };
 use anyhow::{Context, Result, bail, ensure};
 use clipboard_win::{Clipboard, formats::*, raw};
-use std::{num::NonZeroU32, path::Path, ptr::null_mut, thread::sleep, time::Duration};
+use std::{
+    env, ffi::OsString, io, num::NonZeroU32, os::windows::ffi::OsStringExt, path::PathBuf,
+    ptr::null_mut, thread::sleep, time::Duration,
+};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND},
     System::Threading::{
@@ -15,8 +18,9 @@ use windows_sys::Win32::{
     UI::{
         Input::KeyboardAndMouse::*,
         WindowsAndMessaging::{
-            GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId, MB_ICONWARNING,
-            MessageBoxW,
+            AllowSetForegroundWindow, FindWindowExW, GetForegroundWindow, GetWindowTextW,
+            GetWindowThreadProcessId, IsIconic, IsWindowVisible, MB_ICONWARNING, MessageBoxW,
+            PostMessageW, SW_RESTORE, SW_SHOW, SetForegroundWindow, ShowWindowAsync, WM_CLOSE,
         },
     },
 };
@@ -45,12 +49,68 @@ impl Drop for Handle {
     }
 }
 
-pub(crate) fn terminal(config: &Config) -> Result<HWND> {
-    let hwnd = unsafe { GetForegroundWindow() };
+// Keep the name alive until GetLastError has been read. Dropping a temporary
+// allocation between the two calls can change the thread's last error.
+pub(crate) fn try_instance_lock(name: &str) -> Result<Option<Handle>> {
+    let name = wide(name);
+    let lock = unsafe { CreateMutexW(null_mut(), 0, name.as_ptr()) };
+    let error = unsafe { GetLastError() };
+    if lock.is_null() {
+        return Err(io::Error::from_raw_os_error(error as i32))
+            .context("Cannot create instance lock");
+    }
+    Ok((error != ERROR_ALREADY_EXISTS).then_some(Handle(lock)))
+}
+
+// Other applications (including terminals) can have the same window title.
+fn app_window(title: &str) -> Option<HWND> {
+    let exe = env::current_exe().ok()?;
+    let title = wide(title);
+    let mut hwnd = null_mut();
+    loop {
+        hwnd = unsafe { FindWindowExW(null_mut(), hwnd, std::ptr::null(), title.as_ptr()) };
+        if hwnd.is_null() {
+            return None;
+        }
+        if window_executable(hwnd).is_ok_and(|path| path == exe) {
+            return Some(hwnd);
+        }
+    }
+}
+
+pub(crate) fn activate_settings() -> bool {
+    let Some(hwnd) = app_window(ui::SETTINGS_TITLE) else {
+        return false;
+    };
+    unsafe {
+        let mut pid = 0;
+        if GetWindowThreadProcessId(hwnd, &mut pid) != 0 && pid != std::process::id() {
+            AllowSetForegroundWindow(pid);
+        }
+        if IsIconic(hwnd) != 0 {
+            ShowWindowAsync(hwnd, SW_RESTORE);
+        }
+        if SetForegroundWindow(hwnd) == 0 {
+            ShowWindowAsync(hwnd, SW_SHOW);
+        }
+    }
+    true
+}
+
+pub(crate) fn close_settings() -> Result<()> {
+    if let Some(hwnd) = app_window(ui::SETTINGS_TITLE)
+        && unsafe { PostMessageW(hwnd, WM_CLOSE, 0, 0) } == 0
+    {
+        return Err(io::Error::last_os_error()).context("Cannot close Paste2Term Settings");
+    }
+    Ok(())
+}
+
+fn window_executable(hwnd: HWND) -> Result<PathBuf> {
     let mut pid = 0;
     ensure!(
-        !hwnd.is_null() && unsafe { GetWindowThreadProcessId(hwnd, &mut pid) } != 0,
-        "请聚焦终端窗口"
+        unsafe { GetWindowThreadProcessId(hwnd, &mut pid) } != 0,
+        "无法确定窗口所属程序"
     );
     let p = Handle(unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) });
     ensure!(!p.0.is_null(), "无法确定前台程序");
@@ -60,18 +120,22 @@ pub(crate) fn terminal(config: &Config) -> Result<HWND> {
         unsafe { QueryFullProcessImageNameW(p.0, 0, path.as_mut_ptr(), &mut n) } != 0,
         "无法读取前台程序名"
     );
-    let exe = String::from_utf16_lossy(&path[..n as usize]);
-    let name = Path::new(&exe)
-        .file_name()
-        .context("无程序名")?
-        .to_string_lossy();
+    Ok(OsString::from_wide(&path[..n as usize]).into())
+}
+
+pub(crate) fn terminal(config: &Config) -> Result<HWND> {
+    let hwnd = unsafe { GetForegroundWindow() };
     ensure!(
-        config
-            .terminals
-            .iter()
-            .any(|s| s.eq_ignore_ascii_case(&name)),
+        !hwnd.is_null() && unsafe { IsWindowVisible(hwnd) != 0 && IsIconic(hwnd) == 0 },
+        "请聚焦终端窗口"
+    );
+    let exe = window_executable(hwnd)?;
+    let name = exe.file_name().context("无程序名")?.to_string_lossy();
+    ensure!(
+        config.allows_terminal(&name),
         "当前程序 {name} 未列入 terminals"
     );
+    ensure!(unsafe { GetForegroundWindow() } == hwnd, "前台窗口已更改");
     Ok(hwnd)
 }
 
@@ -227,13 +291,9 @@ impl Backup {
 }
 
 pub fn paste(config: &Config) -> Result<()> {
-    let lock =
-        Handle(unsafe { CreateMutexW(null_mut(), 0, wide(r"Local\Paste2TermUpload").as_ptr()) });
-    let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-    ensure!(!lock.0.is_null(), "无法创建互斥锁");
-    if exists {
+    let Some(_lock) = try_instance_lock(r"Local\Paste2TermUpload")? else {
         return Ok(());
-    }
+    };
     let hwnd = terminal(config)?;
     if let Ok(expected) = std::env::var("PASTE2TERM_TRIGGER_WINDOW") {
         // A tray launch must never follow focus to a different allowed terminal.
@@ -314,6 +374,54 @@ pub fn paste(config: &Config) -> Result<()> {
 mod tests {
     use super::*;
     use windows_sys::Win32::System::StationsAndDesktops::*;
+
+    #[test]
+    fn closing_settings_leaves_the_picker_open() {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            CreateWindowExW, DestroyWindow, MSG, PM_REMOVE, PeekMessageW, WS_POPUP,
+        };
+
+        let hidden_window = |title| unsafe {
+            CreateWindowExW(
+                0,
+                wide("STATIC").as_ptr(),
+                wide(title).as_ptr(),
+                WS_POPUP,
+                0,
+                0,
+                0,
+                0,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                std::ptr::null(),
+            )
+        };
+        let received_close = |window| unsafe {
+            PeekMessageW(&mut MSG::default(), window, WM_CLOSE, WM_CLOSE, PM_REMOVE) != 0
+        };
+        let settings = hidden_window(ui::SETTINGS_TITLE);
+        let picker = hidden_window("Paste2Term · Destination");
+        assert!(!settings.is_null() && !picker.is_null());
+        close_settings().unwrap();
+        assert!(received_close(settings));
+        assert!(!received_close(picker));
+        unsafe { DestroyWindow(settings) };
+        close_settings().unwrap();
+        assert!(!received_close(picker));
+        unsafe { DestroyWindow(picker) };
+    }
+
+    #[test]
+    fn instance_locks_exclude_duplicates_and_release_on_drop() -> Result<()> {
+        let name = format!(r"Local\Paste2TermTest-{}", std::process::id());
+        let first = try_instance_lock(&name)?.unwrap();
+        assert!(try_instance_lock(&name)?.is_none());
+        assert!(try_instance_lock(&format!("{name}-other"))?.is_some());
+        drop(first);
+        assert!(try_instance_lock(&name)?.is_some());
+        Ok(())
+    }
 
     fn replace_with_path(path: &str) -> Backup {
         let _lock = open().unwrap();

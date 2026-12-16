@@ -2,20 +2,25 @@
 //! invocation may read the clipboard or run the interactive host picker.
 use crate::{
     config::Config,
-    desktop::{alert, terminal, wide},
+    desktop::{alert, terminal, try_instance_lock, wide},
     shortcut::Shortcut,
 };
-use anyhow::{Context, Result, ensure};
+use anyhow::{Result, ensure};
 use std::{
     env, io,
-    process::Command,
+    process::{Child, Command},
     ptr::{null, null_mut},
     sync::OnceLock,
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, WPARAM},
-    System::{LibraryLoader::GetModuleHandleW, Threading::CreateMutexW},
-    UI::{Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM},
+    System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
+    UI::{
+        Accessibility::{HWINEVENTHOOK, SetWinEventHook, UnhookWinEvent},
+        Input::KeyboardAndMouse::*,
+        Shell::*,
+        WindowsAndMessaging::*,
+    },
 };
 
 const CLASS: &str = "Paste2Term.Tray";
@@ -24,7 +29,49 @@ const RELOAD: u32 = WM_APP + 2;
 const RESTORE_ICON: u32 = WM_APP + 3;
 const SETTINGS: u32 = WM_APP + 4;
 const MENU: u32 = WM_APP + 5;
+const FOREGROUND_CHANGED: u32 = WM_APP + 6;
 const HOTKEY_ID: i32 = 1;
+
+// Out-of-context callbacks run on the thread that installed the hook. Let the
+// tray loop check the current foreground, since the event may already be stale.
+unsafe extern "system" fn foreground_changed(
+    _: HWINEVENTHOOK,
+    _: u32,
+    _: HWND,
+    _: i32,
+    _: i32,
+    _: u32,
+    _: u32,
+) {
+    unsafe { PostThreadMessageW(GetCurrentThreadId(), FOREGROUND_CHANGED, 0, 0) };
+}
+
+struct ForegroundHook(HWINEVENTHOOK);
+
+impl ForegroundHook {
+    fn install(first: u32, last: u32) -> Result<Self> {
+        let hook = unsafe {
+            SetWinEventHook(
+                first,
+                last,
+                null_mut(),
+                Some(foreground_changed),
+                0,
+                0,
+                WINEVENT_OUTOFCONTEXT,
+            )
+        };
+        ensure!(!hook.is_null(), "Cannot monitor foreground window changes.");
+        Ok(Self(hook))
+    }
+}
+
+impl Drop for ForegroundHook {
+    fn drop(&mut self) {
+        unsafe { UnhookWinEvent(self.0) };
+    }
+}
+
 pub fn reload_if_running() {
     unsafe {
         let window = FindWindowW(wide(CLASS).as_ptr(), null());
@@ -34,9 +81,33 @@ pub fn reload_if_running() {
     }
 }
 
-fn settings() -> Result<()> {
-    Command::new(env::current_exe()?).arg("config").spawn()?;
-    Ok(())
+#[derive(Default)]
+struct SettingsLauncher {
+    opening: Option<Child>,
+}
+
+impl SettingsLauncher {
+    fn show(&mut self) -> Result<()> {
+        if crate::desktop::activate_settings() {
+            self.opening = None;
+            return Ok(());
+        }
+
+        // The second click can arrive before GPUI has created its window.
+        // Renew the foreground grant for the original child on each click.
+        let pid = if let Some(child) = &mut self.opening
+            && child.try_wait()?.is_none()
+        {
+            child.id()
+        } else {
+            let child = Command::new(env::current_exe()?).arg("config").spawn()?;
+            let pid = child.id();
+            self.opening = Some(child);
+            pid
+        };
+        unsafe { AllowSetForegroundWindow(pid) };
+        Ok(())
+    }
 }
 
 fn taskbar_created() -> u32 {
@@ -50,7 +121,7 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
     unsafe {
         match msg {
             CALLBACK => match l as u32 {
-                WM_LBUTTONUP => {
+                WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
                     PostMessageW(hwnd, SETTINGS, 0, 0);
                 }
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
@@ -66,6 +137,22 @@ unsafe extern "system" fn window_proc(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM
         }
     }
     0
+}
+
+#[test]
+fn single_and_double_clicks_request_settings() {
+    // With a null HWND the callback posts to this test thread's queue.
+    let mut message = MSG::default();
+    for click in [WM_LBUTTONUP, WM_LBUTTONDBLCLK] {
+        unsafe {
+            window_proc(null_mut(), CALLBACK, 1, click as LPARAM);
+            assert_ne!(
+                PeekMessageW(&mut message, null_mut(), SETTINGS, SETTINGS, PM_REMOVE),
+                0
+            );
+        }
+        assert_eq!(message.message, SETTINGS);
+    }
 }
 
 fn create_window() -> Result<HWND> {
@@ -132,7 +219,10 @@ fn tray_icon_loads_from_executable() {
 
 struct Tray {
     data: NOTIFYICONDATAW,
+    settings: SettingsLauncher,
+    config: Option<Config>,
     active: Option<Shortcut>,
+    unavailable: bool,
     paused: bool,
 }
 
@@ -149,7 +239,10 @@ impl Tray {
         };
         let mut tray = Self {
             data,
+            settings: SettingsLauncher::default(),
+            config: None,
             active: None,
+            unavailable: false,
             paused: false,
         };
         tray.update_icon(NIM_ADD)?;
@@ -157,15 +250,22 @@ impl Tray {
     }
 
     fn status(&self) -> String {
-        match self.active {
-            Some(key) => format!("Paste2Term · {key}"),
-            None if self.paused => "Paste2Term · Paused".into(),
+        match &self.config {
+            _ if self.paused => "Paste2Term · Paused".into(),
             None => "Paste2Term · Shortcut inactive".into(),
+            Some(cfg) if self.unavailable => format!("Paste2Term · {} unavailable", cfg.hotkey),
+            Some(cfg) if self.active.is_none() => {
+                format!("Paste2Term · {} · Waiting for terminal", cfg.hotkey)
+            }
+            Some(cfg) => format!("Paste2Term · {}", cfg.hotkey),
         }
     }
 
     fn update_icon(&mut self, action: NOTIFY_ICON_MESSAGE) -> Result<()> {
         let tip = wide(&self.status());
+        if action == NIM_MODIFY && self.data.szTip.starts_with(&tip) {
+            return Ok(());
+        }
         self.data.szTip[..tip.len()].copy_from_slice(&tip);
         ensure!(
             unsafe { Shell_NotifyIconW(action, &self.data) } != 0,
@@ -182,12 +282,7 @@ impl Tray {
         }
     }
 
-    fn register(&mut self) -> Result<()> {
-        self.unregister();
-        if self.paused {
-            return Ok(());
-        }
-        let key = Config::load()?.hotkey;
+    fn register(&mut self, key: Shortcut) {
         let mut flags = MOD_NOREPEAT;
         if key.ctrl {
             flags |= MOD_CONTROL;
@@ -198,19 +293,50 @@ impl Tray {
         if key.shift {
             flags |= MOD_SHIFT;
         }
-        if unsafe { RegisterHotKey(self.data.hWnd, HOTKEY_ID, flags, key.key.into()) } == 0 {
-            return Err(io::Error::last_os_error()).with_context(|| {
-                format!("Cannot register {key}. Choose another shortcut in tray settings.")
-            });
+        if unsafe { RegisterHotKey(self.data.hWnd, HOTKEY_ID, flags, key.key.into()) } != 0 {
+            self.active = Some(key);
+            self.unavailable = false;
+        } else if !self.unavailable {
+            // A modal warning would steal focus and cause another registration
+            // attempt as soon as the user returned to the terminal.
+            self.unavailable = true;
+            let mut notice = self.data;
+            notice.uFlags = NIF_INFO;
+            notice.dwInfoFlags = NIIF_WARNING;
+            let title = wide("Paste2Term");
+            let text = wide(&format!(
+                "Cannot register {key}. Choose another shortcut in Settings."
+            ));
+            notice.szInfoTitle[..title.len()].copy_from_slice(&title);
+            notice.szInfo[..text.len()].copy_from_slice(&text);
+            unsafe { Shell_NotifyIconW(NIM_MODIFY, &notice) };
         }
-        self.active = Some(key);
-        Ok(())
+    }
+
+    fn sync_shortcut(&mut self) {
+        let wanted = self
+            .config
+            .as_ref()
+            .filter(|cfg| !self.paused && terminal(cfg).is_ok())
+            .map(|cfg| cfg.hotkey);
+        if self.active != wanted {
+            self.unregister();
+            if let Some(key) = wanted {
+                self.register(key);
+            }
+        }
+        // Explorer may be restarting. TaskbarCreated will restore the icon.
+        let _ = self.update_icon(NIM_MODIFY);
     }
 
     fn reload(&mut self) -> Result<()> {
-        let result = self.register();
-        self.update_icon(NIM_MODIFY)?;
-        result
+        self.unregister();
+        self.unavailable = false;
+        self.config = None;
+        if !self.paused {
+            self.config = Some(Config::load()?);
+        }
+        Ok(())
     }
 
     fn launch_paste(&self) -> Result<()> {
@@ -233,6 +359,8 @@ impl Tray {
     }
 
     fn menu(&mut self) -> Result<()> {
+        // The popup's nested message loop can consume foreground notifications.
+        self.unregister();
         let toggle = if self.paused {
             "Resume shortcut"
         } else {
@@ -266,7 +394,7 @@ impl Tray {
             selected
         };
         match choice {
-            1 => settings(),
+            1 => self.settings.show(),
             2 => {
                 self.paused = !self.paused;
                 self.reload()
@@ -282,6 +410,7 @@ impl Tray {
 
     fn listen(&mut self) -> Result<()> {
         let mut message = MSG::default();
+        self.sync_shortcut();
         loop {
             match unsafe { GetMessageW(&mut message, null_mut(), 0, 0) } {
                 -1 => return Err(io::Error::last_os_error().into()),
@@ -289,10 +418,11 @@ impl Tray {
                 _ => {}
             }
             let result = match message.message {
+                FOREGROUND_CHANGED => Ok(()),
                 WM_HOTKEY if message.wParam == HOTKEY_ID as usize => self.launch_paste(),
                 RESTORE_ICON => self.update_icon(NIM_ADD),
                 MENU => self.menu(),
-                SETTINGS => settings(),
+                SETTINGS => self.settings.show(),
                 RELOAD => self.reload(),
                 _ => {
                     unsafe {
@@ -303,8 +433,10 @@ impl Tray {
                 }
             };
             if let Err(e) = result {
+                self.unregister();
                 alert(&format!("{e:#}"));
             }
+            self.sync_shortcut();
         }
     }
 }
@@ -321,18 +453,17 @@ impl Drop for Tray {
 }
 
 pub fn run() -> Result<()> {
-    let lock = unsafe { CreateMutexW(null(), 0, wide(r"Local\Paste2TermTray").as_ptr()) };
-    let exists = unsafe { GetLastError() } == ERROR_ALREADY_EXISTS;
-    ensure!(!lock.is_null(), "Cannot create tray lock.");
-    let _lock = crate::desktop::Handle(lock);
-    if exists {
-        return settings();
-    }
+    let Some(_lock) = try_instance_lock(r"Local\Paste2TermTray")? else {
+        return SettingsLauncher::default().show();
+    };
     let mut tray = Tray::new(create_window()?)?;
+    let _foreground = ForegroundHook::install(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND)?;
+    let _minimize = ForegroundHook::install(EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MINIMIZEEND)?;
     if !Config::path()?.try_exists()? {
-        settings()?;
+        tray.settings.show()?;
     } else if let Err(e) = tray.reload() {
         alert(&format!("{e:#}"));
     }
-    tray.listen()
+    tray.listen()?;
+    crate::desktop::close_settings()
 }

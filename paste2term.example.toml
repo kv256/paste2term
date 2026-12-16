@@ -1,11 +1,15 @@
-# Windows tray shortcut. Use Ctrl or Alt, optional Shift and a letter or digit.
+# Click the Terminal shortcut field in Settings and press a combination such as Ctrl+Alt+Insert.
+# Use Ctrl or Alt, optional Shift and a letter, digit, F1-F24 or named key.
+# Named keys include Insert, Delete, Home, End, PageUp, PageDown, Left, Right,
+# Up, Down, Space, Enter, Backspace and Tab.
 hotkey = "Ctrl+Shift+I"
 # Copy one file (up to 32 MiB) to upload its original bytes, including metadata.
 # Clipboard bitmaps become PNG. Recognized images and bitmaps allow up to 40 million pixels.
 # Each reservation removes expired Paste2Term files older than seven days.
 # Shared settings. Use a path under .cache/ relative to the remote home.
 cache_dir = ".cache/paste2term"
-# List foreground processes that may receive Ctrl+Shift+V by executable name.
+# Register the shortcut only while one of these executables is in the foreground.
+# Switching to another application releases the shortcut. An empty list disables it.
 terminals = ["rio.exe", "WindowsTerminal.exe", "wezterm-gui.exe", "alacritty.exe"]
 
 # Add a [[hosts]] section per destination, or run paste2term config.

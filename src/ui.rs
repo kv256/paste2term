@@ -1,10 +1,11 @@
 //! The GPUI event loop only runs when a user-facing decision is needed.
 use crate::config::{Config, Host, SettingsFile};
+use crate::shortcut::Shortcut;
 use anyhow::Result;
 use gpui_kit::prelude::FluentBuilder;
 use gpui_kit::{
     component::{
-        Disableable, Icon, IconName, Theme, ThemeMode,
+        Disableable, Icon, IconName, Sizable, Theme, ThemeMode,
         button::{Button, ButtonVariants},
         input::{Input, InputState},
         switch::Switch,
@@ -54,11 +55,16 @@ fn open<V: Render>(
             };
             cx.on_window_closed(|cx, _| cx.quit()).detach();
             let task = gpui_kit::open_window(options, cx, build);
-            cx.spawn(async move |cx| {
-                if let Err(e) = task.await {
+            cx.spawn(async move |cx| match task.await {
+                Err(e) => {
                     error.set(Some(e));
                     cx.update(|cx| cx.quit());
                 }
+                #[cfg(windows)]
+                Ok(_) if title == SETTINGS_TITLE => {
+                    crate::desktop::activate_settings();
+                }
+                Ok(_) => {}
             })
             .detach();
             cx.activate(true);
@@ -66,9 +72,16 @@ fn open<V: Render>(
     result.take().map_or(Ok(()), Err)
 }
 
+pub(crate) const SETTINGS_TITLE: &str = "Paste2Term · Settings";
+
 pub fn settings() -> Result<()> {
+    #[cfg(windows)]
+    let Some(_lock) = crate::desktop::try_instance_lock(r"Local\Paste2TermSettings")? else {
+        crate::desktop::activate_settings();
+        return Ok(());
+    };
     let (file, cfg) = SettingsFile::open(Config::path()?)?;
-    open("Paste2Term · Settings", 796., 588., move |window, cx| {
+    open(SETTINGS_TITLE, 796., 588., move |window, cx| {
         cx.new(|cx| Settings::new(file, cfg, window, cx))
     })
 }
@@ -198,10 +211,21 @@ struct Settings {
     scroll: ScrollHandle,
     cache: Field,
     terminals: Field,
-    hotkey: Field,
+    hotkey: Shortcut,
+    shortcut_focus: FocusHandle,
+    shortcut_error: Option<String>,
     startup: bool,
     initial_startup: Option<bool>,
     error: Option<String>,
+}
+
+fn recorded_shortcut(binding: &KeybindingKeystroke) -> Result<Shortcut> {
+    let mods = binding.modifiers();
+    anyhow::ensure!(
+        !mods.platform && !mods.function,
+        "Use only Ctrl, Alt or Shift as modifiers."
+    );
+    Shortcut::new(mods.control, mods.alt, mods.shift, binding.key())
 }
 
 impl Settings {
@@ -210,12 +234,28 @@ impl Settings {
         let initial_startup = crate::startup::enabled().ok();
         #[cfg(not(windows))]
         let initial_startup = None;
+        let shortcut_focus = cx.focus_handle().tab_stop(true);
+        let listener = cx.listener(Self::record);
+        cx.intercept_keystrokes(listener).detach();
+        cx.on_blur(&shortcut_focus, window, |this, _, cx| {
+            this.shortcut_error = None;
+            cx.notify();
+        })
+        .detach();
+        cx.observe_window_activation(window, |this, window, cx| {
+            if !window.is_window_active() && this.shortcut_focus.is_focused(window) {
+                window.blur(cx);
+            }
+        })
+        .detach();
         Self {
             logo: Arc::new(Image::from_bytes(
                 ImageFormat::Png,
                 include_bytes!("../assets/paste2term-64.png").to_vec(),
             )),
-            hotkey: field(cfg.hotkey.to_string(), "Ctrl+Shift+I", window, cx),
+            hotkey: cfg.hotkey,
+            shortcut_focus,
+            shortcut_error: None,
             startup: initial_startup == Some(true),
             initial_startup,
             file,
@@ -237,9 +277,97 @@ impl Settings {
         }
     }
 
+    fn record(&mut self, event: &KeystrokeEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let key = &event.keystroke;
+        if !self.shortcut_focus.is_focused(window)
+            || (key.key == "tab" && !key.modifiers.control && !key.modifiers.alt)
+        {
+            return;
+        }
+        cx.stop_propagation();
+        if key.is_modifier_key() {
+            return;
+        }
+        if key.key == "escape" {
+            return window.blur(cx);
+        }
+        // Recover the digit and Shift modifier when Windows reports a symbol.
+        let binding = cx.keyboard_mapper().map_key_equivalent(key.clone(), false);
+        match recorded_shortcut(&binding) {
+            Ok(key) => {
+                self.hotkey = key;
+                window.blur(cx);
+            }
+            Err(e) => self.shortcut_error = Some(e.to_string()),
+        }
+        cx.notify();
+    }
+
+    fn shortcut_editor(&self, recording: bool, cx: &Context<Self>) -> impl IntoElement {
+        div()
+            .flex()
+            .flex_col()
+            .gap_1()
+            .text_sm()
+            .child(
+                row()
+                    .justify_between()
+                    .child(
+                        div()
+                            .font_weight(FontWeight::MEDIUM)
+                            .child("Terminal shortcut"),
+                    )
+                    .child(
+                        Button::new("default")
+                            .xsmall()
+                            .ghost()
+                            .label("Use default")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.hotkey = Shortcut::default();
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id("shortcut")
+                    .track_focus(&self.shortcut_focus)
+                    .on_mouse_down_out(cx.listener(|this, _, window, cx| {
+                        if this.shortcut_focus.is_focused(window) {
+                            window.blur(cx);
+                        }
+                    }))
+                    .flex()
+                    .items_center()
+                    .h_8()
+                    .px_2()
+                    .rounded_md()
+                    .border_1()
+                    .border_color(rgb(LINE))
+                    .bg(rgb(0xffffff))
+                    .cursor_pointer()
+                    .hover(|d| d.border_color(rgb(ACCENT)))
+                    .when(recording, |d| {
+                        d.bg(rgb(TINT))
+                            .border_color(rgb(ACCENT))
+                            .text_color(rgb(ACCENT))
+                    })
+                    .child(if recording {
+                        "Press a shortcut…".into()
+                    } else {
+                        self.hotkey.to_string()
+                    }),
+            )
+            .child(div().text_xs().text_color(rgb(MUTED)).child(if recording {
+                format!("Esc to keep {}", self.hotkey)
+            } else {
+                "Click and press a new shortcut.".into()
+            }))
+    }
+
     fn persist(&mut self, cx: &App) -> Result<()> {
         let cfg = Config {
-            hotkey: value(&self.hotkey, cx).parse()?,
+            hotkey: self.hotkey,
             cache_dir: value(&self.cache, cx),
             terminals: list(&self.terminals, cx),
             hosts: self.hosts.iter().map(|h| h.read(cx)).collect(),
@@ -272,7 +400,8 @@ impl Settings {
 }
 
 impl Render for Settings {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let recording = self.shortcut_focus.is_focused(window);
         let selected = &self.hosts[self.selected];
         let sidebar = div()
             .w(px(244.))
@@ -343,7 +472,7 @@ impl Render for Settings {
                 .pt_3()
                 .border_t_1()
                 .border_color(rgb(LINE))
-                .child(labeled("Global shortcut", &self.hotkey))
+                .child(self.shortcut_editor(recording, cx))
                 .child(
                     Switch::new("startup")
                         .label("Start at sign-in")
@@ -409,7 +538,12 @@ impl Render for Settings {
             )
             .child(labeled("Remote cache directory", &self.cache))
             .child(labeled("Allowed terminal executables", &self.terminals));
-        let (message, color) = match &self.error {
+        let error = if recording {
+            &self.shortcut_error
+        } else {
+            &self.error
+        };
+        let (message, color) = match error {
             Some(error) => (error.clone(), 0xb42318),
             None => (self.file.path.display().to_string(), MUTED),
         };
@@ -571,5 +705,30 @@ impl Render for Picker {
                             .on_click(cx.listener(|this, _, window, _| this.confirm(window))),
                     ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recorded_shortcut;
+    use gpui_kit::{KeybindingKeystroke, Keystroke};
+
+    #[test]
+    fn recording_obeys_the_same_rules_as_manual_entry() {
+        let record = |text| {
+            let key = Keystroke::parse(text).unwrap();
+            recorded_shortcut(&KeybindingKeystroke::from_keystroke(key))
+        };
+        assert_eq!(record("ctrl-alt-p").unwrap().to_string(), "Ctrl+Alt+P");
+        assert_eq!(record("alt-shift-7").unwrap().to_string(), "Alt+Shift+7");
+        assert_eq!(record("ctrl-insert").unwrap().to_string(), "Ctrl+Insert");
+        assert_eq!(record("alt-f1").unwrap().to_string(), "Alt+F1");
+        assert_eq!(
+            record("ctrl-shift-pageup").unwrap().to_string(),
+            "Ctrl+Shift+PageUp"
+        );
+        for keys in ["ctrl-v", "ctrl-shift-v", "shift-i", "win-ctrl-x", "alt-f25"] {
+            assert!(record(keys).is_err(), "{keys}");
+        }
     }
 }

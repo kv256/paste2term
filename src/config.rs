@@ -100,6 +100,13 @@ fn adjacent_config(exe: &Path) -> Result<PathBuf> {
 }
 
 impl Config {
+    #[cfg(any(windows, test))]
+    pub fn allows_terminal(&self, executable: &str) -> bool {
+        self.terminals
+            .iter()
+            .any(|name| name.eq_ignore_ascii_case(executable))
+    }
+
     pub fn path() -> Result<PathBuf> {
         if let Some(path) =
             std::env::var_os("PASTE2TERM_CONFIG").or_else(|| std::env::var_os("TERM_PASTE_CONFIG"))
@@ -300,6 +307,26 @@ mod tests {
     const EXAMPLE: &str = include_str!("../paste2term.example.toml");
 
     #[test]
+    fn terminal_allowlist_uses_exact_executable_names_and_can_be_replaced() {
+        let mut cfg = Config::parse(EXAMPLE).unwrap();
+        for name in [
+            "RIO.EXE",
+            "WindowsTerminal.exe",
+            "wezterm-gui.exe",
+            "alacritty.exe",
+        ] {
+            assert!(cfg.allows_terminal(name));
+        }
+        assert!(!cfg.allows_terminal("other-rio.exe"));
+        assert!(!cfg.allows_terminal("rio.exe.bak"));
+        cfg.terminals = vec!["custom.exe".into()];
+        assert!(!cfg.allows_terminal("rio.exe"));
+        assert!(cfg.allows_terminal("Custom.exe"));
+        cfg.terminals.clear();
+        assert!(!cfg.allows_terminal("custom.exe"));
+    }
+
+    #[test]
     fn new_installs_and_upgrades_choose_the_expected_config() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let exe = dir.path().join("paste2term.exe");
@@ -392,11 +419,11 @@ mod tests {
         assert_eq!(cfg.hosts[1].aliases, ["prod.example.org"]);
         assert_eq!(cfg.terminals, multi().terminals);
         cfg.hosts.remove(1);
-        cfg.hotkey = "Ctrl+Alt+P".parse().unwrap();
+        cfg.hotkey = "Ctrl+Alt+Insert".parse().unwrap();
         file.save(&cfg).unwrap();
         let (mut file, cfg) = SettingsFile::open(path.clone()).unwrap();
         assert_eq!(cfg.hosts.len(), 1);
-        assert_eq!(cfg.hotkey.to_string(), "Ctrl+Alt+P");
+        assert_eq!(cfg.hotkey.to_string(), "Ctrl+Alt+Insert");
         fs::write(&path, "external edit").unwrap();
         assert!(file.save(&cfg).is_err());
         assert_eq!(fs::read_to_string(path).unwrap(), "external edit");
