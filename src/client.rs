@@ -36,6 +36,7 @@ fn is_cache_file(name: &str, ext: &str) -> bool {
 
 // SSH passes the command through the login shell. Let sh interpret the script
 // and pass each validated path component as a separate positional argument.
+// Use POSIX sh and portable utilities so both Linux and macOS hosts work.
 const RESERVE: &str = r#"sh -ec '
 export LC_ALL=C
 umask 077
@@ -51,8 +52,52 @@ for part in "$@"; do
     mkdir -p "$part"
     cd "./$part"
 done
-mktemp --suffix=".$ext" "$PWD/${prefix}XXXXXXXXXXXXXXXX"
-find . -maxdepth 1 -regextype posix-extended -type f -regex "[.]/(tp-[A-Za-z0-9]{16}[.]png|tp-file-[A-Za-z0-9]{16}[.][A-Za-z0-9]{1,16})" ! -newermt "168 hours ago" -delete || :
+reserved=""
+tries=0
+while [ "$tries" -lt 16 ]; do
+    tries=$((tries + 1))
+    raw=$(dd if=/dev/urandom bs=256 count=1 2>/dev/null | tr -dc "A-Za-z0-9" || :)
+    id=${raw%"${raw#????????????????}"}
+    if [ "${#id}" -ne 16 ]; then
+        continue
+    fi
+    candidate="$PWD/${prefix}${id}.${ext}"
+    if [ ! -e "$candidate" ] && [ ! -L "$candidate" ] && (set -C; : > "$candidate") 2>/dev/null; then
+        reserved=$candidate
+        break
+    fi
+done
+if [ -z "$reserved" ]; then
+    echo "Failed to reserve a private cache file." >&2
+    exit 1
+fi
+printf "%s\n" "$reserved"
+set --
+for f in ./tp-????????????????.png ./tp-file-????????????????.*; do
+    if [ -L "$f" ] || [ ! -f "$f" ]; then
+        continue
+    fi
+    base=${f#./}
+    case $base in
+        tp-[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9].png)
+            set -- "$@" "$f"
+            ;;
+        tp-file-[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9].*)
+            fext=${base#tp-file-????????????????.}
+            case $fext in
+                ""|*[!A-Za-z0-9]*|?????????????????*) ;;
+                *) set -- "$@" "$f" ;;
+            esac
+            ;;
+    esac
+    if [ "$#" -ge 200 ]; then
+        find "$@" -prune -type f -mmin +10080 -exec rm -f -- {} + 2>/dev/null || :
+        set --
+    fi
+done
+if [ "$#" -gt 0 ]; then
+    find "$@" -prune -type f -mmin +10080 -exec rm -f -- {} + 2>/dev/null || :
+fi
 ' sh"#;
 
 impl Config {
@@ -255,8 +300,8 @@ mod tests {
         use super::*;
         use std::os::unix::fs::{PermissionsExt, symlink};
 
-        fn reserve(cfg: &Config, home: &Path, ext: &str) -> Result<PathBuf> {
-            let output = Command::new("sh")
+        fn reserve_with(shell: &str, cfg: &Config, home: &Path, ext: &str) -> Result<PathBuf> {
+            let output = Command::new(shell)
                 .env("HOME", home)
                 .args(["-c", &cfg.reserve_command(ext)?])
                 .output()?;
@@ -270,6 +315,10 @@ mod tests {
                 .into())
         }
 
+        fn reserve(cfg: &Config, home: &Path, ext: &str) -> Result<PathBuf> {
+            reserve_with("sh", cfg, home, ext)
+        }
+
         #[test]
         fn reservations_are_private_and_unique() {
             let home = tempfile::tempdir().unwrap();
@@ -281,6 +330,13 @@ mod tests {
             assert_eq!(a.parent(), Some(dir.as_path()));
             assert_eq!(dir.metadata().unwrap().permissions().mode() & 0o777, 0o700);
             assert_eq!(a.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+            // Also verify login shells like bash and zsh (default on macOS) when installed.
+            for shell in ["bash", "zsh"] {
+                if Command::new(shell).arg("--version").output().is_ok() {
+                    let c = reserve_with(shell, &cfg, home.path(), "pdf").unwrap();
+                    assert_eq!(c.metadata().unwrap().permissions().mode() & 0o777, 0o600);
+                }
+            }
         }
 
         #[test]
@@ -292,19 +348,37 @@ mod tests {
             let unrelated = old.with_file_name("tp-1234567890abcdef.pdf");
             let fresh = reserve(&cfg, home.path(), "pdf").unwrap();
             let other = old.with_file_name("tp-1234_67890123456.png");
+            let multi_dot = old.with_file_name("tp-file-1234567890abcdef.tar.gz");
+            let long_ext = old.with_file_name("tp-file-1234567890abcdef.12345678901234567");
+            let matching_dir = old.with_file_name("tp-abcdef1234567890.png");
+            fs::create_dir(&matching_dir).unwrap();
             let nested = old.with_file_name("nested");
             fs::create_dir(&nested).unwrap();
             let child = nested.join(old.file_name().unwrap());
             let link = old.with_file_name("tp-0123456789abcdef.png");
             symlink(&other, &link).unwrap();
             let expired = std::time::SystemTime::now() - Duration::from_secs(8 * 86400);
-            for p in [&old, &old_doc, &unrelated, &other, &child] {
+            for p in [
+                &old, &old_doc, &unrelated, &other, &multi_dot, &long_ext, &child,
+            ] {
                 File::create(p).unwrap().set_modified(expired).unwrap();
             }
+            fs::File::open(&matching_dir)
+                .unwrap()
+                .set_modified(expired)
+                .unwrap();
             reserve(&cfg, home.path(), "png").unwrap();
             assert!(!old.exists() && !old_doc.exists());
             assert!(unrelated.exists());
-            assert!(fresh.exists() && other.exists() && child.exists() && link.is_symlink());
+            assert!(
+                fresh.exists()
+                    && other.exists()
+                    && multi_dot.exists()
+                    && long_ext.exists()
+                    && matching_dir.is_dir()
+                    && child.exists()
+                    && link.is_symlink()
+            );
         }
 
         #[test]

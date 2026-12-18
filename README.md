@@ -27,15 +27,15 @@ Set up your SSH destinations and allowed terminal apps once in Paste2Term. The W
 ## Requirements
 
 - **Windows** needs the OpenSSH client (`ssh.exe` and `sftp.exe`). Verify the host key and make sure you can log in without an interactive prompt.
-- **Linux** needs to allow remote commands over SSH and uploads over SFTP. The client runs `sh`, `mkdir`, and GNU `mktemp` on the host. Automatic cleanup also uses GNU `find`. You only need to install Paste2Term on Windows.
+- **Remote host (Linux or macOS)** needs to allow remote commands over SSH and uploads over SFTP (on macOS, enable **Remote Login** in System Settings → General → Sharing). The client runs standard POSIX `sh`, `mkdir`, `dd`, `tr`, and `find` on the host. You only need to install Paste2Term on Windows.
 
 ## Installation
 
 1. Extract the Windows archive to a permanent directory such as `C:\Tools\paste2term\`. Double-click **paste2term.exe**. Look for a teal clipboard with a white `>` and green cursor in the Windows system tray, possibly under hidden icons. The first launch opens Settings if no configuration exists.
 
-2. Enter an **SSH destination** such as `user@example.org` or an OpenSSH alias. Set a display name and any alternative hostnames or IPs shown in your terminal title. Separate aliases with commas. Use **Add host** for additional destinations. The cache directory and allowed terminal executables apply to every host.
+2. Enter an **SSH destination** such as `user@example.org` or an OpenSSH alias. Set a display name and any alternative hostnames or IPs shown in your terminal title. Separate aliases with commas. Click **Test connection** to verify non-interactive SSH and SFTP upload right from Settings; if login fails, follow the displayed `ssh-keygen` and public-key setup commands (PowerShell on Windows 10/11, or `ssh-copy-id` in Git Bash, WSL, Linux, or macOS). Use **Add host** for additional destinations.
 
-3. Keep **Ctrl+Shift+I** or click the **Terminal shortcut** field and press a new combination, such as **Ctrl+Alt+Insert**. Turn on **Start at sign-in** if you want the tray to start when you sign in to Windows. Click **Save settings**. You can now use the shortcut without configuring key bindings in each terminal.
+3. Open **General** in the sidebar to review shared settings: the **Remote cache directory**, **Allowed terminal executables**, **Terminal shortcut** (keep **Ctrl+Shift+I** or click the shortcut box and press a new combination such as **Ctrl+Alt+Insert**), and **Start at sign-in** on Windows. Click **Save settings** (or press **Ctrl+S**). You can now use the shortcut without configuring key bindings in each terminal.
 
 4. To test the transfer, open PowerShell in the installation directory and run the following command. The pipeline makes output from the Windows GUI executable visible.
 
@@ -125,9 +125,9 @@ For example, to upload a PDF from PowerShell and print its remote path, run
 
 ## Transfer and cleanup
 
-The client runs a built-in shell command over SSH to reserve a random file with GNU `mktemp`. It validates the absolute path and expected extension before uploading via SFTP in batch mode. This avoids a Windows OpenSSH issue that can stall large transfers over standard input. Each call has a 30-second timeout. Both calls require a known host key and disable interactive authentication.
+The client runs a built-in POSIX shell command over SSH to atomically reserve a random `0600` file using `umask 077`, `/dev/urandom`, and `set -C` (`noclobber`), working on both Linux and macOS hosts. It validates the absolute path and expected extension before uploading via SFTP in batch mode. This avoids a Windows OpenSSH issue that can stall large transfers over standard input. Each call has a 30-second timeout. Both calls require a known host key and disable interactive authentication.
 
-New cache directories have mode `0700` and reserved files have mode `0600`. Each reservation triggers cleanup of regular files older than seven days directly inside the configured directory. Cleanup matches `tp-<id>.png` and `tp-file-<id>.<ext>`, where the ID contains exactly 16 ASCII letters or digits and the extension contains 1 to 16 ASCII letters or digits. Failed or canceled uploads can leave files behind. Save a separate copy of any file you want to keep.
+New cache directories have mode `0700` and reserved files have mode `0600`. Each reservation triggers cleanup of regular files older than seven days (`find -mmin +10080`) directly inside the configured directory. Cleanup matches `tp-<id>.png` and `tp-file-<id>.<ext>`, where the ID contains exactly 16 ASCII letters or digits and the extension contains 1 to 16 ASCII letters or digits. Failed or canceled uploads can leave files behind. Save a separate copy of any file you want to keep.
 
 ## Clipboard behavior
 

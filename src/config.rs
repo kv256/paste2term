@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Default, Deserialize, Serialize)]
+#[derive(Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Host {
     #[serde(default)]
@@ -35,7 +35,7 @@ impl Host {
     }
 }
 
-#[derive(Serialize)]
+#[derive(PartialEq, Eq, Serialize)]
 pub struct Config {
     pub hotkey: Shortcut,
     pub cache_dir: String,
@@ -76,7 +76,15 @@ fn valid_address(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
 }
 
-fn valid_target(s: &str) -> bool {
+pub(crate) fn valid_cache_dir(s: &str) -> bool {
+    safe_relative(s) && s.starts_with(".cache/")
+}
+
+pub(crate) fn valid_alias(s: &str) -> bool {
+    valid_address(s) || s.parse::<std::net::Ipv6Addr>().is_ok()
+}
+
+pub(crate) fn valid_target(s: &str) -> bool {
     let address = if let Some((user, host)) = s.split_once('@') {
         if !valid_address(user) {
             return false;
@@ -85,7 +93,7 @@ fn valid_target(s: &str) -> bool {
     } else {
         s
     };
-    valid_address(address) || address.parse::<std::net::Ipv6Addr>().is_ok()
+    valid_alias(address)
 }
 
 fn adjacent_config(exe: &Path) -> Result<PathBuf> {
@@ -156,7 +164,7 @@ impl Config {
 
     fn validate(&self) -> Result<()> {
         ensure!(
-            safe_relative(&self.cache_dir) && self.cache_dir.starts_with(".cache/"),
+            valid_cache_dir(&self.cache_dir),
             "Use a cache directory under .cache/ with no spaces or parent paths."
         );
         ensure!(
@@ -173,9 +181,7 @@ impl Config {
                 i + 1
             );
             ensure!(
-                h.aliases
-                    .iter()
-                    .all(|a| valid_address(a) || a.parse::<std::net::Ipv6Addr>().is_ok()),
+                h.aliases.iter().all(|a| valid_alias(a)),
                 "Check the title aliases for {}.",
                 h.host
             );
